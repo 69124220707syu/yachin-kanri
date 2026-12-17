@@ -194,7 +194,7 @@ dialog h3{margin:0 0 6px;font-size:19px}
 
 <div id="pSet"><main>
   <section>
-    <h2>入居者 <button class="btn" id="addTen">＋ 追加</button></h2>
+    <h2>入居者 <span><button class="btn" id="impTen">表から取り込む</button> <button class="btn" id="addTen">＋ 追加</button></span></h2>
     <p class="hint" style="margin-top:0">「振込名義」は通帳に出るカナ（例：ヤマダタロウ）。これで家賃の入金を自動で見分けます。</p>
     <table class="tbl" id="tenTbl"></table>
   </section>
@@ -254,6 +254,7 @@ dialog h3{margin:0 0 6px;font-size:19px}
 
 <script src="parse.js"></script>
 <script src="loan.js"></script>
+<script src="master.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i);
@@ -297,6 +298,9 @@ let cur=today().slice(0,7);
 function monthOf(r){
   if(r.m)return r.m;
   const m=r.date.slice(0,7);
+  const tm=r.cat==='家賃'&&r.tid&&(D.tenants.find(t=>t.id===r.tid)||{}).mm;
+  if(tm==='next')return addM(m,1);
+  if(tm==='date')return m;
   if(r.cat==='家賃'&&D.mMode==='next')return addM(m,1);
   if(r.cat==='家賃'&&D.mMode==='smart'&&+r.date.slice(8)>=25)return addM(m,1);
   return m;
@@ -464,6 +468,7 @@ function editTen(id){
   <div class="grid2"><div><label for="tCyc">振り込み間隔</label><select id="tCyc">${Object.entries(CYC).map(([k,v])=>opt(k,v,String(t.cycle||1))).join('')}</select></div>
   <div id="tStW"><label for="tStart">振り込む月（どれか1つ）</label><input id="tStart" type="month" value="${esc(t.start||cur)}"></div></div>
   <p class="hint" id="tCycH"></p>
+  <label for="tMm">家賃を何月度に入れる？</label><select id="tMm">${opt('','設定タブの決まりどおり',t.mm||'')}${opt('date','振り込まれた日の月（当月分）',t.mm||'')}${opt('next','翌月（翌月分・前家賃）',t.mm||'')}</select>
   <label for="tAttr">属性</label><input id="tAttr" list="atList" value="${esc(t.attr)}" placeholder="個人・法人・学生など"><datalist id="atList">${at.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
   <label for="tNote">備考</label><textarea id="tNote" rows="3" placeholder="例：勤務先、保証人、駐車場あり など">${esc(t.note)}</textarea>
   ${t.alias&&t.alias.length?`<label>覚えた別の名義</label><p class="hint" style="margin:0">${esc(t.alias.join('、'))} <button class="btn" id="tAl" style="min-height:36px">忘れる</button></p>`:''}
@@ -478,7 +483,7 @@ function editTen(id){
     const rent=+String($('tRent').value).replace(/[^\d]/g,'');
     if(!$('tName').value.trim()||!rent){toast('名前と家賃を入れてください');return}
     const c=+$('tCyc').value;
-    Object.assign(t,{name:$('tName').value.trim(),tel:$('tTel').value.trim(),bldg:$('tBldg').value.trim(),room:$('tRoom').value.trim(),kana:$('tKana').value.trim(),rent,due:+$('tDue').value,cycle:c,start:c>1?($('tStart').value||cur):'',attr:$('tAttr').value.trim(),note:$('tNote').value.trim(),active:$('tAct').checked});
+    Object.assign(t,{name:$('tName').value.trim(),tel:$('tTel').value.trim(),bldg:$('tBldg').value.trim(),room:$('tRoom').value.trim(),kana:$('tKana').value.trim(),rent,due:+$('tDue').value,cycle:c,start:c>1?($('tStart').value||cur):'',mm:$('tMm').value,attr:$('tAttr').value.trim(),note:$('tNote').value.trim(),active:$('tAct').checked});
     if(isNew)D.tenants.push(t);
     // 未割り当ての入金をもう一度見分ける
     let n=0;for(const r of D.recs)if(r.amt>0&&!r.tid&&r.cat==='その他入金'){classify(r);if(r.tid===t.id)n++}
@@ -488,6 +493,50 @@ function editTen(id){
   dlg.showModal();
 }
 $('addTen').onclick=()=>editTen(null);
+
+/* ---------- 入居者マスター（スプレッドシート）の取り込み ---------- */
+function impTen(){
+  const dlg=$('dlg'),bl=[...new Set(D.tenants.map(x=>x.bldg).filter(Boolean))];
+  dlg.innerHTML=`<h3>入居者を表から取り込む</h3>
+  <p class="hint" style="margin-top:0">スプレッドシートで表の範囲を選んで「コピー」し、下の枠に貼り付けてください。CSVファイルでもOKです。</p>
+  <label for="mBldg">アパート名（表にない時に使います）</label><input id="mBldg" list="blList2" value="${esc(bl[0]||'')}" placeholder="〇〇ハイツ"><datalist id="blList2">${bl.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+  <label for="mTxt">ここに貼り付け</label><textarea id="mTxt" rows="5" placeholder="長押し →「貼り付け」"></textarea>
+  <div class="row" style="margin-top:8px"><label class="btn" style="margin:0">CSVファイルを選ぶ<input type="file" id="mFile" accept=".csv,.tsv,.txt,text/*" hidden></label></div>
+  <div id="tmPrev"></div>
+  <div class="row" style="margin-top:16px"><button class="btn pri" id="mOk" disabled>取り込む</button><button class="btn" id="mX">閉じる</button></div>`;
+  let list=[];
+  const show=()=>{
+    list=window.YKMaster.parse($('mTxt').value,$('mBldg').value.trim());
+    const old=t=>D.tenants.find(x=>(x.bldg||'')===(t.bldg||'')&&String(x.room)===String(t.room)&&t.room);
+    $('mOk').disabled=!list.length;
+    $('mOk').textContent=list.length?`${list.length}人を取り込む`:'取り込む';
+    $('tmPrev').innerHTML=!$('mTxt').value.trim()?'':list.length?`<p class="hint">${list.length}人 見つかりました（${list.filter(old).length?list.filter(old).length+'人は登録済みなので上書き':'すべて新しく追加'}）。</p><table class="tbl">${list.map(t=>`<tr><td style="white-space:nowrap">${esc(t.room)}${old(t)?'<br><span class="tag">上書き</span>':''}</td><td>${esc(t.name||'（名前なし）')}${t.attr?`<span class="tag">${esc(t.attr)}</span>`:''}<br><small style="color:var(--mute)">${esc(t.tel)}${t.note?'・'+esc(t.note):''}</small></td><td style="white-space:nowrap">${t.rent?yen(t.rent):'<b style="color:var(--red)">家賃?</b>'}<br><small style="color:var(--mute)">${esc(CYC[t.cycle]||'')}・${t.due?t.due+'日':'月末'}${t.mm==='next'?'・翌月分':t.mm==='date'?'・当月分':''}</small></td></tr>`).join('')}</table>`:'<p class="hint" style="color:var(--red)">表が読めませんでした。「部屋番号」「家賃」などの見出しも一緒にコピーしてください。</p>';
+  };
+  $('mTxt').oninput=show;$('mBldg').oninput=show;
+  $('mFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const buf=await f.arrayBuffer();let txt=new TextDecoder('utf-8').decode(buf);if(txt.includes('\ufffd'))try{txt=new TextDecoder('shift_jis').decode(buf)}catch{}$('mTxt').value=txt;show()};
+  $('mX').onclick=()=>dlg.close();
+  $('mOk').onclick=()=>{
+    if(D.sample){D={v:1,sample:false,recs:[],tenants:[],accts:[],kw:D.kw,loans:D.loans||[],yy:D.yy,mMode:D.mMode}}
+    let add=0,upd=0;
+    for(const n of list){
+      const t=D.tenants.find(x=>(x.bldg||'')===(n.bldg||'')&&String(x.room)===String(n.room)&&n.room);
+      const v={bldg:n.bldg,room:n.room,name:n.name,kana:n.kana,tel:n.tel,rent:n.rent,due:n.due,cycle:n.cycle,mm:n.mm,attr:n.attr,note:n.note,active:true};
+      if(t){
+        // 空の項目では上書きしない
+        for(const[k,val]of Object.entries(v))if(val!==''&&val!=null&&!(k==='rent'&&!val))t[k]=val;
+        t.alias=[...new Set([...(t.alias||[]),...n.alias])];
+        if(t.cycle>1&&!t.start)t.start=cur;upd++;
+      }else{
+        D.tenants.push({id:'t'+uid(),...v,start:n.cycle>1?cur:'',alias:n.alias});add++;
+      }
+    }
+    let k=0;for(const r of D.recs)if(r.amt>0&&!r.tid&&r.cat==='その他入金'){classify(r);if(r.tid)k++}
+    save();dlg.close();renderAll();
+    toast(`${add}人を追加、${upd}人を更新しました${k?`。過去の入金 ${k}件を家賃にしました`:''}`);
+  };
+  dlg.showModal();
+}
+$('impTen').onclick=impTen;
 
 /* ---------- 取り込み（スクショ読み取り） ---------- */
 let pend=[],worker=null;
