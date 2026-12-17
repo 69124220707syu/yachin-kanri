@@ -704,6 +704,7 @@ function editLoan(id){
   dlg.innerHTML=`<h3>${isNew?'ローンを追加':'ローンを直す'}</h3>
   <label for="lName">名前</label><input id="lName" value="${esc(l.name)}" placeholder="〇〇銀行 住宅ローン">
   <label for="lDay">引き落とし日</label><select id="lDay">${Array.from({length:31},(_,i)=>opt(String(i+1),(i+1)+'日',String(l.day))).join('')}</select>
+  <label for="lCalc">利息の計算</label><select id="lCalc">${opt('','月割り（残高×年利÷12）',l.calc||'')}${opt('daily','日割り（残高×年利×日数÷365）楽天銀行など',l.calc||'')}</select>
   <p class="hint">返済予定表の「残高・利率・返済額」を入れます。金利が変わったら、変わった月から行を足してください（予定表の「新返済内容」の数字）。</p>
   <div id="lRows">${rowsHtml()}</div>
   <button class="btn" id="lAddRow">＋ 金利が変わった月を足す</button>
@@ -713,7 +714,7 @@ function editLoan(id){
   dlg.onclick=e=>{const d=e.target.closest('[data-rdel]');if(d){sync();l.rows.splice(+d.dataset.rdel,1);$('lRows').innerHTML=rowsHtml()}};
   $('lAddRow').onclick=()=>{sync();l.rows.push({from:'',bal:'',rate:'',pay:''});$('lRows').innerHTML=rowsHtml()};
   $('lX').onclick=()=>dlg.close();
-  $('lSave').onclick=()=>{sync();l.name=$('lName').value.trim();l.day=+$('lDay').value;
+  $('lSave').onclick=()=>{sync();l.name=$('lName').value.trim();l.day=+$('lDay').value;l.calc=$('lCalc').value;
     l.rows=l.rows.filter(r=>r.from&&r.pay&&r.bal&&r.rate!=='');
     if(!l.name||!l.rows.length){toast('名前と、残高・利率・返済額を入れてください');return}
     D.loans=D.loans||[];const i=D.loans.findIndex(x=>x.id===l.id);if(i<0)D.loans.push(l);else D.loans[i]=l;
@@ -744,8 +745,8 @@ function yyRows(year){
       const acc=r.cat==='家賃'?y.rent:r.cat==='利息'?y.intIn:y.inOther;
       line(d,y.bank,sub(r),acc,'',a,t(r),acc==='事業主借');
     }else if(r.cat==='返済'){
-      const ls=(r.loans||[]).map(id=>(D.loans||[]).find(l=>l.id===id)).filter(Boolean),m=r.date.slice(0,7);
-      const ps=ls.map(l=>({l,s:L.schedule(l,m)})).filter(x=>x.s);
+      const ls=(r.loans||[]).map(id=>(D.loans||[]).find(l=>l.id===id)).filter(Boolean);
+      const ps=ls.map(l=>({l,s:L.schedule(l,L.payMonth(l,r.date))})).filter(x=>x.s);
       if(ps.length){let rest=a;ps.forEach((x,i)=>{const int=Math.min(x.s.int,rest),last=i===ps.length-1,prin=last?rest-int:Math.min(x.s.prin,rest-int);rest-=int+prin;
           const nm=x.l.name.replace(/[,"]/g,' ').slice(0,40);
           line(d,y.prin,'',y.bank,sub(r),prin,nm+' 元金');line(d,y.loanInt,'',y.bank,sub(r),int,nm+' 利息'+(x.s.est?'（推定）':''));if(x.s.est)warn.est++})}
