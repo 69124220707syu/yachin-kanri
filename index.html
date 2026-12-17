@@ -136,6 +136,10 @@ dialog h3{margin:0 0 6px;font-size:19px}
     <h2>入居者の入金状況 <small id="tenSum"></small></h2>
     <ul class="list" id="tenList"></ul>
   </section>
+  <section id="debtSec">
+    <h2>ローンの残債 <small id="debtSum"></small></h2>
+    <ul class="list" id="debtList"></ul>
+  </section>
   <section>
     <h2>これまでの総計 <small id="totSpan"></small></h2>
     <div class="tot" id="totals"></div>
@@ -341,7 +345,32 @@ const pct=x=>x==null?'—':(x*100).toFixed(1)+'%';
 const sgn=n=>(n>0?'+':'')+yen(n);
 
 /* ---------- 月度画面 ---------- */
+/* ローンの残債（その月の返済が終わった後の残高） */
+function balAt(l,m){
+  const s=L.schedule(l,m);if(s&&s.bal!=null)return{bal:s.bal,est:s.est};
+  const rows=(l.rows||[]).filter(r=>r.from).sort((a,b)=>a.from.localeCompare(b.from));
+  if(!rows.length)return null;
+  if(m<rows[0].from)return{bal:+rows[0].bal,est:false,before:true};
+  const nx=rows.find(r=>r.from>m);if(nx)return{bal:+nx.bal,est:false};  // 予定表の特別な回など
+  return s?null:{bal:0,est:false};
+}
+function payoff(l,m){
+  for(let i=L.mIdx(m)+1,end=L.mIdx(m)+600;i<=end;i++){const s=L.schedule(l,L.mStr(i));if(!s)return L.mStr(i-1);if(s.bal===0)return L.mStr(i)}
+  return null;
+}
+function renderDebt(){
+  const ls=D.loans||[];$('debtSec').style.display=ls.length?'':'none';if(!ls.length)return;
+  let tot=0,totPrev=0;
+  $('debtList').innerHTML=ls.map(l=>{
+    const b=balAt(l,cur),p=balAt(l,addM(cur,-1));if(!b)return'';
+    tot+=b.bal;totPrev+=p?p.bal:b.bal;
+    const po=b.bal>0?(l.end||payoff(l,cur)):null,d=p&&!b.before?p.bal-b.bal:0;
+    return`<li class="ten wait" data-loan="${esc(l.id)}" style="cursor:pointer"><span class="nm">${esc(l.name)}</span><span class="st" style="color:var(--ink)">${b.bal?yen(b.bal):'完済'}</span><span class="sub">${b.before?'まだ返済前':d>0?`この月 ${yen(d)} 減りました`:''}${po?`・完済予定 ${esc(mLabel(po).replace('度',''))}`:''}${l.end?'（予定表）':b.est||po&&po>(l.known||'')?'（推定）':''}</span></li>`}).join('');
+  $('debtSum').textContent='合計 '+yen(tot)+(totPrev>tot?`（前月より −${yen(totPrev-tot).replace('¥','¥')}）`:'');
+}
+$('debtList').onclick=e=>{const b=e.target.closest('[data-loan]');if(b)editLoan(b.dataset.loan)};
 function renderHome(){
+  renderDebt();
   const s=sums(cur);
   $('mLabel').textContent=mLabel(cur);
   $('kRent').textContent=yen(s.rent);$('kLoan').textContent=yen(s.loan);
@@ -704,6 +733,7 @@ function editLoan(id){
   dlg.innerHTML=`<h3>${isNew?'ローンを追加':'ローンを直す'}</h3>
   <label for="lName">名前</label><input id="lName" value="${esc(l.name)}" placeholder="〇〇銀行 住宅ローン">
   <label for="lDay">引き落とし日</label><select id="lDay">${Array.from({length:31},(_,i)=>opt(String(i+1),(i+1)+'日',String(l.day))).join('')}</select>
+  <label for="lEnd">最終返済月（予定表に書いてあれば）</label><input id="lEnd" type="month" value="${esc(l.end||'')}">
   <label for="lCalc">利息の計算</label><select id="lCalc">${opt('','月割り（残高×年利÷12）',l.calc||'')}${opt('daily','日割り（残高×年利×日数÷365）楽天銀行など',l.calc||'')}</select>
   <p class="hint">返済予定表の「残高・利率・返済額」を入れます。金利が変わったら、変わった月から行を足してください（予定表の「新返済内容」の数字）。</p>
   <div id="lRows">${rowsHtml()}</div>
@@ -714,7 +744,7 @@ function editLoan(id){
   dlg.onclick=e=>{const d=e.target.closest('[data-rdel]');if(d){sync();l.rows.splice(+d.dataset.rdel,1);$('lRows').innerHTML=rowsHtml()}};
   $('lAddRow').onclick=()=>{sync();l.rows.push({from:'',bal:'',rate:'',pay:''});$('lRows').innerHTML=rowsHtml()};
   $('lX').onclick=()=>dlg.close();
-  $('lSave').onclick=()=>{sync();l.name=$('lName').value.trim();l.day=+$('lDay').value;l.calc=$('lCalc').value;
+  $('lSave').onclick=()=>{sync();l.name=$('lName').value.trim();l.day=+$('lDay').value;l.calc=$('lCalc').value;l.end=$('lEnd').value;
     l.rows=l.rows.filter(r=>r.from&&r.pay&&r.bal&&r.rate!=='');
     if(!l.name||!l.rows.length){toast('名前と、残高・利率・返済額を入れてください');return}
     D.loans=D.loans||[];const i=D.loans.findIndex(x=>x.id===l.id);if(i<0)D.loans.push(l);else D.loans[i]=l;
