@@ -692,7 +692,7 @@ function rematchLoans(){for(const r of D.recs)if(r.cat==='返済')matchLoan(r)}
 function renderLoans(){
   const ls=D.loans||[];
   $('loanList').innerHTML=ls.length?ls.map(l=>{const s=L.schedule(l,cur);
-    return`<div class="ten wait" data-loan="${esc(l.id)}" style="cursor:pointer"><span class="nm">${esc(l.name)}</span><span class="st" style="color:var(--ink)">${s?yen(s.pay):'—'}</span><span class="sub">${s?`${esc(mLabel(cur).replace('度',''))}：元金 ${yen(s.prin)}・利息 ${yen(s.int)}${s.bal!=null?'・残高 '+yen(s.bal):''}${s.est?'・予定表の範囲外なので推定':''}`:'この月の返済予定がありません'}</span></div>`}).join(''):'<p class="hint">まだありません</p>';
+    return`<div class="ten wait" data-loan="${esc(l.id)}" style="cursor:pointer"><span class="nm">${esc(l.name)}</span><span class="st" style="color:var(--ink)">${s?yen(s.pay):'—'}</span><span class="sub">${s?`${esc(mLabel(cur).replace('度',''))}：元金 ${yen(s.prin)}・利息 ${yen(s.int)}${s.bal!=null?'・残高 '+yen(s.bal):''}${s.est?'・予定表の範囲外なので推定':''}`:(()=>{const f=(l.rows||[]).map(r=>r.from).filter(Boolean).sort()[0];return f&&f>cur?`${esc(mLabel(f).replace('度',''))}から返済が始まります`:'この月の返済予定がありません'})()}</span></div>`}).join(''):'<p class="hint">まだありません</p>';
 }
 $('loanList').onclick=e=>{const b=e.target.closest('[data-loan]');if(b)editLoan(b.dataset.loan)};
 function editLoan(id){
