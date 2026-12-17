@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>家賃振込管理</title>
-<meta name="claude:search" content="通帳アプリのスクリーンショットを共有するだけで入金・出金を読み取り、家賃の振り込み漏れを月ごとに確認できるアプリ。入居者の連絡先・アパート名・部屋番号・属性・備考・振り込み間隔を登録でき、入金済み・未入金を表示し、月度ごとの家賃収入・返済額・収支・返済比率を集計します。家計簿アプリや大家さん向けの家賃管理表に近いものです。">
+<meta name="claude:search" content="通帳アプリのスクリーンショットを共有するだけで入金・出金を読み取り、家賃の振り込み漏れを月ごとに確認できるアプリ。入居者の連絡先・アパート名・部屋番号・属性・備考・振り込み間隔を登録でき、入金済み・未入金を表示し、月度ごとの家賃収入・返済額・家賃−返済・利息・カード出金・収支・返済比率と、これまでの総計を集計します。家計簿アプリや大家さん向けの家賃管理表に近いものです。">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="家賃振込管理">
@@ -30,9 +30,18 @@ header h1{margin:0;font-size:22px;font-weight:900;line-height:1.2}
 .kpi small{display:block;font-size:13px;color:#d6e0f5}
 .kpi strong{font-size:22px;font-weight:900;white-space:nowrap}
 .kpi .neg{color:#ffb4ab}
+.kpi.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px}
+.kpi.k3 strong{font-size:17px}
+.tot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tot div{background:var(--card);border-radius:12px;padding:10px 12px}
+.tot small{display:block;font-size:13px;color:var(--mute)}
+.tot strong{font-size:20px;font-weight:900;white-space:nowrap}
+.tot .neg{color:var(--out)}
+@media(min-width:560px){.tot{grid-template-columns:repeat(4,minmax(0,1fr))}}
 main{max-width:760px;margin:0 auto;padding:0 16px}
 section{padding:18px 0;border-bottom:1px solid var(--line)}
-h2{font-size:19px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+h2{font-size:19px;margin:0 0 10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px}
+h2>small{margin-left:auto}
 h2 small{font-size:13px;color:var(--mute);font-weight:400}
 .sub .mnav,.sub .kpi{display:none}
 .tabs>div{display:none}.tabs>div.on{display:block}
@@ -110,8 +119,13 @@ dialog h3{margin:0 0 6px;font-size:19px}
   <div class="kpi">
     <div><small>家賃収入</small><strong id="kRent"></strong></div>
     <div><small>返済</small><strong id="kLoan"></strong></div>
-    <div><small>収支（入金−出金）</small><strong id="kBal"></strong></div>
+    <div><small>家賃−返済</small><strong id="kNet"></strong></div>
     <div><small>返済比率（返済÷家賃）</small><strong id="kRatio"></strong></div>
+  </div>
+  <div class="kpi k3">
+    <div><small>利息</small><strong id="kInt"></strong></div>
+    <div><small>カード出金</small><strong id="kCard"></strong></div>
+    <div><small>収支（入金−出金）</small><strong id="kBal"></strong></div>
   </div>
 </header>
 
@@ -121,6 +135,10 @@ dialog h3{margin:0 0 6px;font-size:19px}
   <section>
     <h2>入居者の入金状況 <small id="tenSum"></small></h2>
     <ul class="list" id="tenList"></ul>
+  </section>
+  <section>
+    <h2>これまでの総計 <small id="totSpan"></small></h2>
+    <div class="tot" id="totals"></div>
   </section>
   <section>
     <h2>この月の明細 <small id="recSum"></small></h2>
@@ -190,6 +208,8 @@ dialog h3{margin:0 0 6px;font-size:19px}
     <h2>自動で分ける言葉</h2>
     <label for="kwLoan">「返済」にする言葉（、で区切る）</label><input id="kwLoan">
     <label for="kwSave">「積立」にする言葉</label><input id="kwSave">
+    <label for="kwInt">「利息」にする言葉</label><input id="kwInt">
+    <label for="kwCard">「カード出金」にする言葉</label><input id="kwCard">
     <label for="mMode">家賃を何月度に入れる？</label>
     <select id="mMode"><option value="date">振り込まれた日の月</option><option value="next">翌月（前家賃）</option><option value="smart">25日以降の入金は翌月</option></select>
   </section>
@@ -226,7 +246,9 @@ const addM=(m,k)=>{const[y,mo]=m.split('-').map(Number),d=new Date(y,mo-1+k,1);r
 const mLabel=m=>{const[y,mo]=m.split('-');return y+'年'+(+mo)+'月度'};
 const md=s=>{const[,m,d]=s.split('-');return (+m)+'/'+(+d)};
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-const CATS=['家賃','その他入金','返済','積立','その他出金'];
+const CATS=['家賃','利息','その他入金','返済','カード出金','積立','その他出金'];
+const IN_CATS=['家賃','利息','その他入金'],OUT_CATS=['返済','利息','カード出金','積立','その他出金'];
+const catsFor=a=>a>0?IN_CATS:OUT_CATS;
 const MIC='<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1A7 7 0 0 0 19 12h-2Z"/></svg>';
 
 /* ---------- データ ---------- */
@@ -244,9 +266,9 @@ function sampleData(){
     add(5,'振込 サトウハナコ',62000,'家賃','t2');
     if(k!==-1)add(12,'振込 スズキイチロウ',k===0?34000:68000,'家賃','t3');
     add(15,'振込 カ)〇〇ショウジ',120000,'その他入金');
-    add(1,'証貸返済',-98000,'返済');add(1,'定積',-10000,'積立');add(20,'電気料金',-4200,'その他出金');
+    add(1,'証貸返済',-98000,'返済');add(10,'カード',-20000,'カード出金');if(k===-1)add(18,'決算お利息',12,'利息');add(1,'定積',-10000,'積立');add(20,'電気料金',-4200,'その他出金');
   }
-  return{v:1,sample:true,recs:r,tenants:t,accts:['〇〇銀行'],kw:{loan:'返済、ローン、証貸',save:'定積、積立'},mMode:'date'};
+  return{v:1,sample:true,recs:r,tenants:t,accts:['〇〇銀行'],kw:{loan:'返済、ローン、証貸',save:'定積、積立',int:'利息、利子',card:'カード、ATM、CD'},mMode:'date'};
 }
 let D=load()||sampleData();
 let cur=today().slice(0,7);
@@ -271,27 +293,43 @@ function classify(r){
   if(r.amt>0){
     if(r.cat==='家賃'&&r.tid)return r;
     const t=findTenant(r.name);
-    if(t){r.cat='家賃';r.tid=t.id}else{r.cat='その他入金';r.tid=''}
+    const has=k=>words(D.kw[k]).some(w=>r.name.includes(w));
+    if(t){r.cat='家賃';r.tid=t.id}else{r.cat=has('int')?'利息':'その他入金';r.tid=''}
   }else{
-    const n=r.name;r.tid='';
-    r.cat=words(D.kw.loan).some(w=>n.includes(w))?'返済':words(D.kw.save).some(w=>n.includes(w))?'積立':'その他出金';
+    const n=r.name,has=k=>words(D.kw[k]).some(w=>n.includes(w));r.tid='';
+    r.cat=has('int')?'利息':has('loan')?'返済':has('save')?'積立':has('card')?'カード出金':'その他出金';
   }
   return r;
 }
-function sums(m){
-  const rs=D.recs.filter(r=>monthOf(r)===m);
-  const s={rent:0,loan:0,in:0,out:0,n:rs.length};
-  for(const r of rs){if(r.amt>0)s.in+=r.amt;else s.out+=-r.amt;if(r.cat==='家賃')s.rent+=r.amt;if(r.cat==='返済')s.loan+=-r.amt}
-  s.bal=s.in-s.out;s.ratio=s.rent?s.loan/s.rent:null;return s;
+function sumOf(rs){
+  const s={rent:0,loan:0,in:0,out:0,intIn:0,intOut:0,card:0,n:rs.length};
+  for(const r of rs){if(r.amt>0)s.in+=r.amt;else s.out+=-r.amt;
+    if(r.cat==='家賃')s.rent+=r.amt;else if(r.cat==='返済')s.loan+=-r.amt;else if(r.cat==='カード出金')s.card+=-r.amt;
+    else if(r.cat==='利息'){if(r.amt>0)s.intIn+=r.amt;else s.intOut+=-r.amt}}
+  s.bal=s.in-s.out;s.net=s.rent-s.loan;s.int=s.intIn-s.intOut;s.ratio=s.rent?s.loan/s.rent:null;return s;
 }
+const sums=m=>sumOf(D.recs.filter(r=>monthOf(r)===m));
+const pct=x=>x==null?'—':(x*100).toFixed(1)+'%';
+const sgn=n=>(n>0?'+':'')+yen(n);
 
 /* ---------- 月度画面 ---------- */
 function renderHome(){
   const s=sums(cur);
   $('mLabel').textContent=mLabel(cur);
   $('kRent').textContent=yen(s.rent);$('kLoan').textContent=yen(s.loan);
+  $('kNet').textContent=yen(s.net);$('kNet').className=s.net<0?'neg':'';
   $('kBal').textContent=yen(s.bal);$('kBal').className=s.bal<0?'neg':'';
-  $('kRatio').textContent=s.ratio==null?'—':(s.ratio*100).toFixed(1)+'%';
+  $('kRatio').textContent=pct(s.ratio);
+  $('kInt').textContent=s.intIn||s.intOut?sgn(s.int):yen(0);$('kInt').className=s.int<0?'neg':'';
+  $('kCard').textContent=yen(s.card);
+  // これまでの総計（最初の記録〜この月度）
+  const upto=D.recs.filter(r=>monthOf(r)<=cur),T=sumOf(upto);
+  const first=upto.reduce((a,r)=>{const m=monthOf(r);return !a||m<a?m:a},'');
+  const nM=first?mIdx(cur)-mIdx(first)+1:0;
+  $('totSpan').textContent=first?`${mLabel(first).replace('度','')}〜${mLabel(cur)}（${nM}か月）`:'';
+  const tiles=[['家賃収入',yen(T.rent)],['返済',yen(T.loan)],['家賃−返済',yen(T.net),T.net<0],['返済比率',pct(T.ratio)],
+    ['利息',T.intIn||T.intOut?sgn(T.int):yen(0),T.int<0],['カード出金',yen(T.card)],['収支（入金−出金）',yen(T.bal),T.bal<0],['ひと月平均の家賃−返済',nM?yen(T.net/nM):'—',T.net<0]];
+  $('totals').innerHTML=upto.length?tiles.map(([l,v,neg])=>`<div><small>${l}</small><strong class="${neg?'neg':''}">${esc(v)}</strong></div>`).join(''):'<p class="empty">まだ明細がありません</p>';
   $('sampleBar').innerHTML=D.sample?'<div class="banner"><span>いま入っているのは<b>見本</b>です。自分の入居者と口座を入れる前に消してください。</span><button class="btn" id="clrSample">見本を消す</button></div>':'';
   if(D.sample)$('clrSample').onclick=()=>ask('見本の入居者・明細・口座を消して、白紙から始めますか？',[['消す',()=>{const old=JSON.stringify(D);D={v:1,sample:false,recs:[],tenants:[],accts:[],kw:D.kw,mMode:'date'};save();renderAll();toast('見本を消しました',()=>{D=JSON.parse(old);save();renderAll()})}]]);
   // 入居者
@@ -327,7 +365,7 @@ function renderHome(){
 function recLi(r){
   const t=r.tid&&D.tenants.find(x=>x.id===r.tid);
   const mm=monthOf(r)!==r.date.slice(0,7)?`<span class="tag">${+monthOf(r).slice(5)}月度</span>`:'';
-  return`<li class="rec" data-r="${esc(r.id)}"><span>${esc(r.name||'（名前なし）')}<span class="tag">${esc(t?t.room+' '+t.name.split(' ')[0]:r.cat)}</span>${mm}</span><span class="a ${r.amt>0?'p':'m'}">${r.amt>0?'+':''}${yen(r.amt).replace('−','-')}</span><span class="d">${esc(r.date.replace(/-/g,'/'))}　${esc(r.acct||'')}</span></li>`;
+  return`<li class="rec" data-r="${esc(r.id)}"><span>${esc(r.name||'（名前なし）')}<span class="tag">${esc(t?(t.room?t.room+' ':'')+t.name.split(' ')[0]:r.cat)}</span>${mm}</span><span class="a ${r.amt>0?'p':'m'}">${r.amt>0?'+':''}${yen(r.amt).replace('−','-')}</span><span class="d">${esc(r.date.replace(/-/g,'/'))}　${esc(r.acct||'')}</span></li>`;
 }
 $('mPrev').onclick=()=>{cur=addM(cur,-1);renderHome()};
 $('mNext').onclick=()=>{cur=addM(cur,1);renderHome()};
@@ -353,7 +391,7 @@ function editRec(id){
   <div class="grid2"><div><label for="eAcct">口座</label><select id="eAcct">${acctOpts(r.acct)}</select></div>
   <div><label for="eM">何月度に入れる？</label><input id="eM" type="month" value="${esc(monthOf(r))}"></div></div>
   <div class="row" style="margin-top:16px"><button class="btn pri" id="eSave">保存</button>${isNew?'':'<button class="btn del" id="eDel">消す</button>'}<button class="btn" id="eX">閉じる</button></div>`;
-  const cats=()=>{const c=dir>0?CATS.slice(0,2):CATS.slice(2);$('eCat').innerHTML=c.map(x=>opt(x,x,r.cat)).join('');$('eTen').disabled=dir<0};
+  const cats=()=>{const c=catsFor(dir);$('eCat').innerHTML=c.map(x=>opt(x,x,r.cat)).join('');$('eTen').disabled=dir<0};
   cats();
   $('eIn').onclick=()=>{dir=1;$('eIn').setAttribute('aria-pressed',true);$('eOut').setAttribute('aria-pressed',false);cats()};
   $('eOut').onclick=()=>{dir=-1;$('eOut').setAttribute('aria-pressed',true);$('eIn').setAttribute('aria-pressed',false);cats()};
@@ -490,7 +528,7 @@ function renderPend(){
     <div class="top"><input type="checkbox" data-k="ok" ${p.ok?'checked':''} aria-label="記録する"><div class="seg" style="flex:1"><button type="button" data-dir="1" aria-pressed="${p.amt>0}">入金</button><button type="button" data-dir="-1" aria-pressed="${p.amt<0}">出金</button></div></div>
     <div class="g3"><input type="date" data-k="date" value="${esc(p.date)}" aria-label="日付"><input data-k="amt" inputmode="numeric" value="${Math.abs(p.amt)||''}" placeholder="金額" aria-label="金額"></div>
     <input data-k="name" value="${esc(p.name)}" placeholder="振込者・振込先" aria-label="名前" style="margin-top:6px">
-    <div class="g3"><select data-k="cat" aria-label="種類">${(p.amt>0?CATS.slice(0,2):CATS.slice(2)).map(c=>opt(c,c,p.cat)).join('')}</select>
+    <div class="g3"><select data-k="cat" aria-label="種類">${catsFor(p.amt).map(c=>opt(c,c,p.cat)).join('')}</select>
     ${p.amt>0?`<select data-k="tid" aria-label="入居者">${tenOpts(p.tid)}</select>`:'<span></span>'}</div>
     ${p.dup?'<p class="hint">もう記録済みかもしれません</p>':''}</div>`).join('');
   const n=pend.filter(p=>p.ok).length;$('pendSum').textContent=`${pend.length}件中 ${n}件を記録`;$('commit').textContent=`${n}件を記録する`;
@@ -549,7 +587,7 @@ function renderList(){
   const tin=rs.reduce((s,r)=>s+(r.amt>0?r.amt:0),0),tout=rs.reduce((s,r)=>s+(r.amt<0?-r.amt:0),0);
   $('allSum').textContent=`${rs.length}件　入金 ${yen(tin)}・出金 ${yen(tout)}`;
 }
-$('fCat').innerHTML+=CATS.map(c=>opt(c,c,'')).join('');
+$('fCat').innerHTML+=[...new Set(CATS)].map(c=>opt(c,c,'')).join('');
 for(const id of['q','fCat','fAcct'])$(id).addEventListener('input',renderList);
 
 /* ---------- 設定 ---------- */
@@ -557,13 +595,13 @@ function renderSet(){
   const ts=[...D.tenants].sort((x,y)=>(x.bldg||'').localeCompare(y.bldg||'','ja')||String(x.room||'').localeCompare(String(y.room||''),'ja',{numeric:true}));
   $('tenTbl').innerHTML=ts.length?ts.map((t,i)=>(i===0||(ts[i-1].bldg||'')!==(t.bldg||'')?`<tr><td colspan="3" style="font-weight:900;padding-top:14px">${esc(t.bldg||'（アパート名なし）')}</td></tr>`:'')+`<tr data-t="${esc(t.id)}" style="cursor:pointer${t.active?'':';opacity:.5'}"><td style="white-space:nowrap">${esc(t.room)}</td><td>${esc(t.name)}${t.attr?`<span class="tag">${esc(t.attr)}</span>`:''}<br><small style="color:var(--mute)">${esc(t.kana)}${t.tel?'・'+esc(t.tel):''}</small>${t.note?`<br><small style="color:var(--mute)">${esc(t.note)}</small>`:''}</td><td>${yen(t.rent)}<br><small style="color:var(--mute)">${esc(CYC[t.cycle||1])}・${t.due?t.due+'日':'月末'}${t.active?'':'・退去'}</small></td></tr>`).join(''):'<tr><td class="empty">まだいません</td></tr>';
   $('acctList').innerHTML=D.accts.map((a,i)=>`<div class="row" style="flex-wrap:nowrap;align-items:center;padding:4px 0"><span style="flex:1">${esc(a)}</span><button class="btn" data-ad="${i}" style="flex:none;min-height:40px">消す</button></div>`).join('')||'<p class="hint">まだありません</p>';
-  $('kwLoan').value=D.kw.loan;$('kwSave').value=D.kw.save;$('mMode').value=D.mMode;
+  $('kwLoan').value=D.kw.loan;$('kwSave').value=D.kw.save;$('kwInt').value=D.kw.int;$('kwCard').value=D.kw.card;$('mMode').value=D.mMode;
   $('acct').innerHTML=D.accts.map(a=>opt(a,a,$('acct').value||D.accts[0])).join('')+opt('','（口座を選ばない）','');
   $('fAcct').innerHTML=opt('','すべての口座','')+D.accts.map(a=>opt(a,a,'')).join('');
 }
 $('acctAdd').onclick=()=>{const v=$('acctNew').value.trim();if(!v)return;if(!D.accts.includes(v))D.accts.push(v);$('acctNew').value='';save();renderSet();$('acct').value=v};
 $('acctList').onclick=e=>{const b=e.target.closest('[data-ad]');if(!b)return;const i=+b.dataset.ad,a=D.accts[i];D.accts.splice(i,1);save();renderSet();toast('消しました',()=>{D.accts.splice(i,0,a);save();renderSet()})};
-$('kwLoan').onchange=$('kwSave').onchange=()=>{D.kw={loan:$('kwLoan').value,save:$('kwSave').value};for(const r of D.recs)if(r.amt<0)classify(r);save();renderAll()};
+$('kwLoan').onchange=$('kwSave').onchange=$('kwInt').onchange=$('kwCard').onchange=()=>{D.kw={loan:$('kwLoan').value,save:$('kwSave').value,int:$('kwInt').value,card:$('kwCard').value};for(const r of D.recs)if(r.amt<0||r.cat==='その他入金'||r.cat==='利息')classify(r);save();renderAll()};
 $('mMode').onchange=()=>{D.mMode=$('mMode').value;save();renderAll()};
 $('bkOut').onclick=async()=>{
   const name=`家賃振込管理_${today()}.json`,blob=new Blob([JSON.stringify(D,null,1)],{type:'application/json'}),f=new File([blob],name,{type:'application/json'});
@@ -585,6 +623,8 @@ const TABS={tHome:'pHome',tImport:'pImport',tList:'pList',tSet:'pSet'};
 function show(t){for(const[b,p]of Object.entries(TABS)){$(b).setAttribute('aria-pressed',b===t);$(p).classList.toggle('on',b===t)}document.body.classList.toggle('sub',t!=='tHome');if(t==='tList')renderList();if(t==='tSet')renderSet();scrollTo({top:0})}
 Object.keys(TABS).forEach(b=>$(b).onclick=()=>show(b));
 function renderAll(){renderSet();renderHome();if($('pList').classList.contains('on'))renderList();if(pend.length)renderPend()}
+if(D.kw.int==null||D.kw.card==null){D.kw.int=D.kw.int??'利息、利子';D.kw.card=D.kw.card??'カード、ATM、CD';
+  for(const r of D.recs)if(r.cat==='その他出金'||r.cat==='その他入金')classify(r);save()}
 renderAll();
 
 /* ---------- 共有で届いたスクショ ---------- */
