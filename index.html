@@ -328,6 +328,8 @@ function classify(r){
   }else{
     const n=r.name,has=k=>words(D.kw[k]).some(w=>n.includes(w));r.tid='';
     r.cat=has('int')?'利息':has('loan')?'返済':has('save')?'積立':has('card')?'カード出金':'その他出金';
+    // 名前が読めなくても、金額がローンの返済額と同じなら返済にする
+    if(r.cat==='その他出金'&&!r.catManual&&L.match(D.loans||[],r.amt,r.date).length)r.cat='返済';
   }
   matchLoan(r);
   return r;
@@ -467,6 +469,7 @@ function editRec(id){
     const amt=+String($('eAmt').value).replace(/[^\d]/g,'')||P.jnum($('eAmt').value);
     if(!amt||!$('eDate').value){toast('日付と金額を入れてください');return}
     const old=JSON.stringify(r);
+    if(!isNew&&r.cat!==$('eCat').value)r.catManual=true;
     Object.assign(r,{date:$('eDate').value,name:$('eName').value.trim(),amt:dir*amt,cat:$('eCat').value,acct:$('eAcct').value,tid:dir>0&&$('eCat').value==='家賃'?$('eTen').value:''});
     if(r.cat==='返済'){const ch=[...document.querySelectorAll('.eL:checked')].map(c=>c.value);if(lTouched){r.loans=ch;r.loansManual=true}else{delete r.loansManual;matchLoan(r)}}else matchLoan(r);
     const auto={...r,m:''};r.m=$('eM').value&&$('eM').value!==monthOf(auto)?$('eM').value:'';
@@ -717,7 +720,7 @@ $('acctList').onclick=e=>{const b=e.target.closest('[data-ad]');if(!b)return;con
 $('kwLoan').onchange=$('kwSave').onchange=$('kwInt').onchange=$('kwCard').onchange=()=>{D.kw={loan:$('kwLoan').value,save:$('kwSave').value,int:$('kwInt').value,card:$('kwCard').value};for(const r of D.recs)if(r.amt<0||r.cat==='その他入金'||r.cat==='利息')classify(r);save();renderAll()};
 $('mMode').onchange=()=>{D.mMode=$('mMode').value;save();renderAll()};
 /* ---------- ローン ---------- */
-function rematchLoans(){for(const r of D.recs)if(r.cat==='返済')matchLoan(r)}
+function rematchLoans(){for(const r of D.recs){if(r.cat==='その他出金'&&!r.catManual&&L.match(D.loans||[],r.amt,r.date).length)r.cat='返済';if(r.cat==='返済')matchLoan(r)}}
 function renderLoans(){
   const ls=D.loans||[];
   $('loanList').innerHTML=ls.length?ls.map(l=>{const s=L.schedule(l,cur);
@@ -836,6 +839,7 @@ function show(t){for(const[b,p]of Object.entries(TABS)){$(b).setAttribute('aria-
 Object.keys(TABS).forEach(b=>$(b).onclick=()=>show(b));
 function renderAll(){renderSet();renderHome();if($('pList').classList.contains('on'))renderList();if(pend.length)renderPend()}
 D.loans=D.loans||[];D.yy={...YY_DEF,...(D.yy||{})};
+rematchLoans();
 if(D.kw.int==null||D.kw.card==null){D.kw.int=D.kw.int??'利息、利子';D.kw.card=D.kw.card??'カード、ATM、CD';
   for(const r of D.recs)if(r.cat==='その他出金'||r.cat==='その他入金')classify(r);save()}
 renderAll();
