@@ -144,7 +144,13 @@ dialog h3{margin:0 0 6px;font-size:19px}
     <input type="file" id="shot" accept="image/*" multiple hidden>
     <p class="hint">銀行アプリで明細一覧を開いてスクショ → その画面の「共有」から<b>家賃振込管理</b>を選ぶと、ここに自動で入ります（Androidでホーム画面にインストールした場合）。何枚でもまとめて選べます。</p>
     <div class="prog" id="prog"><i></i></div>
-    <p class="hint" id="progTxt"></p>
+    <p class="hint" id="progTxt" aria-live="polite"></p><p class="hint" id="progErr" style="color:var(--red)"></p>
+  </section>
+  <section id="pendSec" hidden>
+    <h2>読み取った内容を確認 <small id="pendSum"></small></h2>
+    <p class="hint" style="margin-top:0">違うところは直してください。チェックを外した行は記録しません。薄い行は、もう記録済みの可能性があるものです。</p>
+    <div id="pend"></div>
+    <div class="row" style="margin-top:6px;position:sticky;bottom:calc(66px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0;z-index:4;flex-wrap:nowrap"><button class="btn pri" id="commit" style="flex:2">記録する</button><button class="btn" id="discard">やめる</button></div>
   </section>
   <section>
     <h2>声・手で追加</h2>
@@ -153,12 +159,6 @@ dialog h3{margin:0 0 6px;font-size:19px}
       <button class="mic" id="sayMic" aria-label="声で入力"></button>
     </div>
     <p style="margin:8px 0 0"><button class="btn" id="sayAdd">確認リストに入れる</button></p>
-  </section>
-  <section id="pendSec" hidden>
-    <h2>読み取った内容を確認 <small id="pendSum"></small></h2>
-    <p class="hint" style="margin-top:0">違うところは直してください。チェックを外した行は記録しません。薄い行は、もう記録済みの可能性があるものです。</p>
-    <div id="pend"></div>
-    <div class="row" style="margin-top:6px"><button class="btn pri" id="commit">記録する</button><button class="btn" id="discard">やめる</button></div>
   </section>
 </main></div>
 
@@ -421,34 +421,56 @@ $('addTen').onclick=()=>editTen(null);
 let pend=[],worker=null;
 function loadScript(src){return new Promise((ok,ng)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ng;document.head.append(s)})}
 function prog(p,txt){$('prog').style.display=p==null?'none':'block';$('prog').firstChild.style.width=Math.round((p||0)*100)+'%';$('progTxt').textContent=txt||''}
+let tick=0,model=localStorage.getItem('yk_model')||'best';
+const MODELS={best:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int',fast:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0'};
+function withWatch(promise,ms){ // 進み具合が ms ミリ秒止まったら失敗にする
+  return new Promise((ok,ng)=>{tick=Date.now();const iv=setInterval(()=>{if(Date.now()-tick>ms){clearInterval(iv);ng(new Error('stalled'))}},2000);
+    promise.then(v=>{clearInterval(iv);ok(v)},e=>{clearInterval(iv);ng(e)})});
+}
 async function getWorker(){
   if(worker)return worker;
   prog(0,'読み取りの準備中…');
-  if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-  worker=await Tesseract.createWorker('jpn',1,{
-    langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int',
-    logger:m=>{if(/loading language|loading tesseract core|initializ/.test(m.status))prog(m.progress,'読み取りの準備中（初回だけ約16MBを読み込みます）… '+Math.round(m.progress*100)+'%');
+  if(!window.Tesseract)await withWatch(loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'),45000);
+  const size=model==='best'?'約16MB':'約2MB';
+  const w=await withWatch(Tesseract.createWorker('jpn',1,{
+    langPath:MODELS[model],
+    errorHandler:e=>{$('progErr').textContent='エラー：'+(e&&e.message||e)},
+    logger:m=>{tick=Date.now();if(/loading|initializ/.test(m.status))prog(m.progress,`読み取りの準備中（初回だけ${size}を読み込みます）… `+Math.round(m.progress*100)+'%');
       else if(m.status==='recognizing text')prog(m.progress,'読み取り中… '+Math.round(m.progress*100)+'%')}
-  });
-  return worker;
+  }),90000);
+  worker=w;return w;
 }
 async function readShots(files){
-  files=[...files].filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp)$/i.test(f.name||''));
-  if(!files.length)return;
-  show('tImport');
+  files=[...files].filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|heic)$/i.test(f.name||''));
+  show('tImport');$('progErr').textContent='';
+  if(!files.length){prog(null,'画像が選ばれていません。スクショを選んでください。');return}
+  prog(0,`スクショ ${files.length}枚を受け取りました。読み取りを始めます…`);
+  let got=0;
   try{
-    const w=await getWorker();let got=0;
     for(let i=0;i<files.length;i++){
       const f=files[i];let width=0;
       try{const bm=await createImageBitmap(f);width=bm.width;bm.close&&bm.close()}catch{}
-      prog(0,`${i+1}枚目を読み取り中…`);
-      const res=await w.recognize(f,{},{blocks:true,text:true});
+      let res;
+      for(let tryN=0;;tryN++){
+        try{const w=await getWorker();prog(0,`${i+1}／${files.length}枚目を読み取り中…`);res=await withWatch(w.recognize(f,{},{blocks:true,text:true}),90000);break}
+        catch(e){
+          try{worker&&await worker.terminate()}catch{}worker=null;
+          if(tryN===0&&model==='best'){model='fast';try{localStorage.setItem('yk_model','fast')}catch{}$('progErr').textContent='重いデータで止まったので、軽いデータに切り替えて読み直します。';continue}
+          throw e;
+        }
+      }
       const lines=(res.data.lines||[]).map(l=>({t:l.text,b:l.bbox,w:(l.words||[]).map(x=>({t:x.text,b:x.bbox}))}));
       const rows=P.parseLines(lines,width);
       got+=rows.length;addPend(rows,'スクショ');
+      if(!rows.length)$('progErr').textContent=`${i+1}枚目は明細が見つかりませんでした（読めた文字：${(res.data.text||'').replace(/\s+/g,' ').slice(0,60)}…）`;
     }
-    prog(null,got?`${files.length}枚から ${got}件 読み取りました。下で確認してください。`:'明細が見つかりませんでした。明細一覧の画面を撮ったスクショか確かめてください。');
-  }catch(e){prog(null,'読み取りに失敗しました。電波のよい所でもう一度試してください。');console.error(e)}
+    prog(null,got?`${files.length}枚から ${got}件 読み取りました。すぐ下で確認して「記録する」を押してください。`:'明細が見つかりませんでした。銀行アプリの「明細一覧」の画面を撮ったスクショか確かめてください。');
+    if(got)setTimeout(()=>$('pendSec').scrollIntoView({behavior:'smooth',block:'start'}),100);
+  }catch(e){
+    prog(null,'読み取りに失敗しました。Wi-Fiのある所で、もう一度スクショを選んでください。');
+    $('progErr').textContent='詳しい内容：'+(e&&e.message==='stalled'?'途中で止まりました（通信が遅いか、スマホのメモリ不足）':(e&&e.message||String(e)));
+    console.error(e);
+  }
 }
 function isDup(p){
   return D.recs.some(r=>r.date===p.date&&r.amt===p.amt&&(!p.acct||!r.acct||r.acct===p.acct||P.similar(r.name,p.name)>=0.8));

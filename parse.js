@@ -5,8 +5,11 @@
   const OUT_WORDS = /返済|引落|引き落|定積|積立|手数料|カード|出金|支払|払出|振替出|税|保険|公共料金|電気|ガス|水道/;
 
   // 全角数字→半角、記号のゆれをそろえる
+  const CIRC = '⓪①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
   function norm(s) {
     return String(s || '')
+      .replace(/[⓪①-⑳]/g, c => String(CIRC.indexOf(c)))
+      .replace(/(20\d\d)[\/7](1[0-2]|0?[1-9])[\/7]([0-3]?\d)(?!\d)/g, '$1/$2/$3')
       .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248))
       .replace(/[−－ー―‐]/g, m => m) // 後でマイナス判定に使う
       .replace(/，/g, ',').replace(/．/g, '.').replace(/／/g, '/').replace(/：/g, ':');
