@@ -324,6 +324,17 @@ const CYC={1:'毎月',2:'2か月ごと',3:'3か月ごと',6:'半年ごと',12:'1
 function rentAt(t,m){let v=+t.rent||0;for(const x of [...(t.rents||[])].sort((a,b)=>b.from.localeCompare(a.from)))if(m<x.from)v=+x.prev||v;return v}
 // その月に住んでいるか（入居日・退去日）
 function livesIn(t,m){const a=(t.moveIn||'').slice(0,7),z=(t.moveOut||'').slice(0,7);if(a&&m<a)return false;if(z)return m<=z;return !!t.active}
+// まとめ払いの計算：多く払った分だけを次の月に回す（足りない分は、その月の不足のまま）
+function cover(t,m){
+  const mine=D.recs.filter(r=>r.cat==='家賃'&&r.tid===t.id);
+  const first=mine.reduce((a,r)=>{const x=monthOf(r);return !a||x<a?x:a},'');if(!first)return null;
+  const st=[first,(t.moveIn||'').slice(0,7)].sort().pop();if(m<st)return null;
+  let credit=0;
+  for(let i=mIdx(st);;i++){const mm=L.mStr(i),need=isPayMonth(t,mm)?rentAt(t,mm)*(+t.cycle||1):0;
+    const got=mine.reduce((a,r)=>monthOf(r)===mm?a+r.amt:a,0),avail=credit+got;
+    if(mm===m)return{credit,avail,need};
+    credit=Math.max(0,avail-need);}
+}
 function isPayMonth(t,m){const c=+t.cycle||1;if(c===1)return true;const st=t.start||(t.moveIn||'').slice(0,7)||m;return ((mIdx(m)-mIdx(st))%c+c)%c===0}
 const words=s=>String(s||'').split(/[、,，\s]+/).filter(Boolean);
 function findTenant(name){
@@ -414,13 +425,26 @@ function renderHome(){
     const rs=D.recs.filter(r=>r.cat==='家賃'&&r.tid===t.id&&monthOf(r)===cur),got=rs.reduce((a,r)=>a+r.amt,0);
     const[y,mo]=cur.split('-').map(Number),last=new Date(y,mo,0).getDate(),dd=Math.min(t.due||last,last),dueS=cur+'-'+pad(dd);
     const c=+t.cycle||1,rent=rentAt(t,cur),want=rent*c,payM=isPayMonth(t,cur);
-    let cls,st;
-    if(!payM&&!got){cls='wait';st='支払月ではない'}
+    // まとめ払い・後払いに対応：その人の家賃の入金をすべて足し、古い月から順に当てていく
+    const cv=cover(t,cur);
+    let cls,st,note='';
+    if(cv&&(cv.credit>0||(cv.need&&got>=cv.need*2))){
+      if(cv.need&&got>=cv.need*2)note=`${Math.floor(got/cv.need)}か月分まとめて入金`;
+      else if(cv.credit>=cv.need&&cv.need)note=got?'前の月の多い分と合わせて入金済':'前の月にまとめて入金済み';
+      else if(cv.credit)note=`前の月の多い分 ${yen(Math.min(cv.credit,cv.need))} を充てました`;
+      const short=cv.need-cv.avail;
+      if(!cv.need&&!got){cls='wait';st='支払月ではない'}
+      else if(short<=0){cls='ok';st='入金済';paid++;due++}
+      else if(cv.avail>0){cls=td>dueS?'late':'part';st='不足 '+yen(short);if(td>dueS)late++;due++}
+      else if(td>dueS){cls='late';st='未入金';late++;due++}
+      else{cls='wait';st='期日前';due++}
+    }
+    else if(!payM&&!got){cls='wait';st='支払月ではない'}
     else if(got>=want&&want>0){cls='ok';st='入金済';paid++;due++}
     else if(got>0){cls=td>dueS?'late':'part';st='不足 '+yen(want-got);if(td>dueS)late++;due++}
     else if(td>dueS){cls='late';st='未入金';late++;due++}
     else{cls='wait';st='期日前';due++}
-    const sub=(rs.length?rs.map(r=>md(r.date)+' '+yen(r.amt)).join('・'):payM?'期日 '+md(dueS):'')+'　家賃 '+yen(rent)+(t.moveIn&&t.moveIn.slice(0,7)===cur?'（'+md(t.moveIn)+' 入居）':'')+(t.moveOut&&t.moveOut.slice(0,7)===cur?'（'+md(t.moveOut)+' 退去）':'')+(c>1?`（${CYC[c]}・1回 ${yen(want)}）`:'');
+    const sub=(rs.length?rs.map(r=>md(r.date)+' '+yen(r.amt)).join('・'):payM?'期日 '+md(dueS):'')+'　家賃 '+yen(rent)+(t.moveIn&&t.moveIn.slice(0,7)===cur?'（'+md(t.moveIn)+' 入居）':'')+(t.moveOut&&t.moveOut.slice(0,7)===cur?'（'+md(t.moveOut)+' 退去）':'')+(c>1?`（${CYC[c]}・1回 ${yen(want)}）`:'')+(note?'　'+note:'');
     h+=`<li class="ten ${cls}" data-t="${esc(t.id)}"><span class="nm">${esc(!multi&&t.bldg?t.bldg+' ':'')}${esc(t.room?t.room+'　':'')}${esc(t.name)}</span><span class="st">${esc(st)}</span><span class="sub">${esc(sub.trim())}</span></li>`;
   }
   $('tenList').innerHTML=act.length?h:D.tenants.length?'<li class="empty">この月に住んでいる入居者はいません。</li>':'<li class="empty">入居者がまだいません。「設定」で追加してください。</li>';
