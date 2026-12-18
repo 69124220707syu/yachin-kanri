@@ -571,6 +571,15 @@ function impTen(){
 $('impTen').onclick=impTen;
 
 /* ---------- 取り込み（スクショ読み取り） ---------- */
+async function unred(file){
+  try{const bm=await createImageBitmap(file),c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;
+    const x=c.getContext('2d');x.drawImage(bm,0,0);bm.close&&bm.close();
+    const im=x.getImageData(0,0,c.width,c.height),d=im.data;let n=0;
+    for(let k=0;k<d.length;k+=4){const R=d[k],G=d[k+1],B=d[k+2];if(R>G+40&&R>B+40){d[k]=d[k+1]=d[k+2]=.299*R+.587*G+.114*B;n++}}
+    if(!n)return null;x.putImageData(im,0,0);
+    return await new Promise(ok=>c.toBlob(b=>ok(b),'image/png'));
+  }catch{return null}
+}
 let pend=[],worker=null;
 function loadScript(src){return new Promise((ok,ng)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ng;document.head.append(s)})}
 function prog(p,txt){$('prog').style.display=p==null?'none':'block';$('prog').firstChild.style.width=Math.round((p||0)*100)+'%';$('progTxt').textContent=txt||''}
@@ -601,11 +610,14 @@ async function readShots(files){
   let got=0;
   try{
     for(let i=0;i<files.length;i++){
-      const f=files[i];let width=0;
+      let f=files[i],width=0,fixed=null;
       try{const bm=await createImageBitmap(f);width=bm.width;bm.close&&bm.close()}catch{}
       let res;
       for(let tryN=0;;tryN++){
-        try{const w=await getWorker();prog(0,`${i+1}／${files.length}枚目を読み取り中…`);res=await withWatch(w.recognize(f,{},{blocks:true,text:true}),90000);break}
+        try{const w=await getWorker();prog(0,`${i+1}／${files.length}枚目を読み取り中…`);res=await withWatch(w.recognize(f,{},{blocks:true,text:true}),90000);
+          // 赤い金額の「-1」が抜けたらしい時（「- 50,220」など）は、赤い文字を灰色にして読み直す
+          if(!fixed&&/[-−]\s+\d|\d,\d\s+\d/.test(res.data.text||'')&&(fixed=await unred(files[i]))){f=fixed;continue}
+          break}
         catch(e){
           try{worker&&await worker.terminate()}catch{}worker=null;
           if(tryN===0&&model==='best'){model='fast';try{localStorage.setItem('yk_model','fast')}catch{}$('progErr').textContent='重いデータで止まったので、軽いデータに切り替えて読み直します。';continue}
@@ -645,7 +657,7 @@ function renderPend(){
     <input data-k="name" value="${esc(p.name)}" placeholder="振込者・振込先" aria-label="名前" style="margin-top:6px">
     <div class="g3"><select data-k="cat" aria-label="種類">${catsFor(p.amt).map(c=>opt(c,c,p.cat)).join('')}</select>
     ${p.amt>0?`<select data-k="tid" aria-label="入居者">${tenOpts(p.tid)}</select>`:'<span></span>'}</div>
-    ${p.dup?'<p class="hint">もう記録済みかもしれません</p>':''}</div>`).join('');
+    ${p.dup?(holeOf(p)?'<p class="hint">記録済みです。名前が空なので、この名前を入れます</p>':'<p class="hint">もう記録済みかもしれません</p>'):''}</div>`).join('');
   const n=pend.filter(p=>p.ok).length;$('pendSum').textContent=`${pend.length}件中 ${n}件を記録`;$('commit').textContent=`${n}件を記録する`;
 }
 $('pend').addEventListener('change',e=>{
@@ -659,14 +671,21 @@ $('pend').addEventListener('change',e=>{
   renderPend();
 });
 $('pend').addEventListener('click',e=>{const b=e.target.closest('[data-dir]');if(!b)return;const p=pend[+b.closest('[data-i]').dataset.i];p.amt=+b.dataset.dir*Math.abs(p.amt);p.cat='';classify(p);renderPend()});
+// 記録済みで名前が読めていなかった明細（同じ日・同じ金額）に、今回読めた名前を入れる
+const noName=r=>P.key(r.name).length<2;
+const holeOf=p=>p.name&&!noName(p)&&D.recs.find(r=>r.date===p.date&&r.amt===p.amt&&noName(r));
 $('commit').onclick=()=>{
-  const ok=pend.filter(p=>p.ok&&p.amt);if(!ok.length){toast('記録する行がありません');return}
+  let filled=0;
+  for(const p of pend){if(!p.dup)continue;const r=holeOf(p);if(!r)continue;r.name=p.name;
+    if(!r.catManual&&/^その他/.test(r.cat)){r.cat='';r.tid='';classify(r)}filled++}
+  const ok=pend.filter(p=>p.ok&&p.amt);
+  if(!ok.length){if(filled){save();pend=[];renderPend();prog(null,'');renderAll();show('tHome');toast(`記録済みの ${filled}件に名前を入れました`)}else toast('記録する行がありません');return}
   if(D.sample){D={v:1,sample:false,recs:[],tenants:D.tenants.filter(t=>!/^t[123]$/.test(t.id)),accts:D.accts.filter(a=>a!=='〇〇銀行'),kw:D.kw,loans:D.loans||[],yy:D.yy,mMode:D.mMode}}
   for(const p of ok){const{dup,ok:_,...r}=p;
     if(r.tid&&r.name){const t=D.tenants.find(x=>x.id===r.tid);if(t&&P.similar(r.name,t.kana)<0.8&&!(t.alias||[]).includes(r.name))(t.alias=t.alias||[]).push(r.name)}
     D.recs.push(r)}
   if(ok[0].acct&&!D.accts.includes(ok[0].acct))D.accts.push(ok[0].acct);
-  save();const n=ok.length;pend=[];renderPend();prog(null,'');cur=monthOf(ok[0]);renderAll();show('tHome');toast(`${n}件を記録しました`);
+  save();const n=ok.length;pend=[];renderPend();prog(null,'');cur=monthOf(ok[0]);renderAll();show('tHome');toast(`${n}件を記録しました`+(filled?`。記録済みの ${filled}件に名前を入れました`:''));
 };
 $('discard').onclick=()=>{const old=pend;pend=[];renderPend();toast('取り消しました',()=>{pend=old;renderPend()})};
 $('shot').onchange=e=>{readShots(e.target.files);e.target.value=''};

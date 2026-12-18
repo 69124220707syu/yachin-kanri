@@ -10,7 +10,9 @@
     return String(s || '')
       .replace(/[⓪①-⑳]/g, c => String(CIRC.indexOf(c)))
       .replace(/(20\d\d)[\/7](1[0-2]|0?[1-9])[\/7]([0-3]?\d)(?!\d)/g, '$1/$2/$3')
+      .replace(/(20\d\d\/\d{1,2}\/)7([0-3]\d)(?!\d)/g, '$1$2')   // 「10/708」→「10/08」
       .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248))
+      .replace(/(\d)\s*[.,]\s*[.,]\s*(\d{3})(?!\d)/g, '$1,$2')   // 「52.,000」→「52,000」
       .replace(/[−－ー―‐]/g, m => m) // 後でマイナス判定に使う
       .replace(/，/g, ',').replace(/．/g, '.').replace(/／/g, '/').replace(/：/g, ':');
   }
@@ -18,6 +20,8 @@
   // OCRで分かれた文字をつなげ、濁点・半濁点を戻す
   function cleanName(s) {
     s = String(s || '').normalize('NFKC');
+    s = s.replace(/^\s*[(（][^)）]{0,4}?[)）]?\s*(?=お|ご|カ|[ァ-ヶ]|振|$)/, '');   // 先頭の「入」「出」マーク
+    s = s.replace(/^カ\s*[-ｰー‐]?\s*ド(?=\s|[ァ-ヶ])/, 'カード ').replace(/^カ\s*[-ｰー‐]\s+(?=[ァ-ヶ])/, 'カード ');
     s = s.replace(/(?<=[\u3040-\u30ff\u4e00-\u9fff）)])\s+(?=[\u3040-\u30ff\u4e00-\u9fff（(])/g, '');
     // 濁点（` “ " ゛ ﾞ）の後ろに誤認された ヘ が付くことがある
     s = s.replace(/([カキクケコサシスセソタチツテトハヒフヘホウ])\s*[`“”"'゛ﾞ\u3099]+\s*ヘ?/g, (m, c) => VOICE[c] || c);
@@ -25,6 +29,7 @@
     s = s.replace(/力(?=\s*[)）])/g, 'カ').replace(/(?<=[ァ-ヶ])力|力(?=[ァ-ヶ])/g, 'カ');
     s = s.replace(/(?<=[\u3040-\u30ff\u4e00-\u9fff)）])\s+(?=[\u3040-\u30ff\u4e00-\u9fff(（])/g, '');
     s = s.replace(/\s*[.,・]\s*(?=[\u30a0-\u30ff\u4e00-\u9fff])/g, ' ');
+    s = s.replace(/^\s*お\s*(?=振込|振替|引出|預入|返済)/, '');
     s = s.replace(/[`“”"'゛ﾞ]/g, '').replace(/\s+/g, '').replace(/^(振込|振替|入金|出金)(?=.)/, '$1 ').trim();
     return s;
   }
@@ -68,7 +73,7 @@
     today = today || new Date();
     const W = width || Math.max(1, ...lines.map(l => l.b ? l.b.x1 : 0));
     const out = [];
-    let cur = null;
+    let cur = null, before = '';   // before: 日付の行より前にある名前の行（滋賀銀行など）
     const push = () => { if (cur && cur.amount != null) out.push(cur); cur = null; };
     for (const l of lines) {
       // 右端の小さなアイコン（鉛筆など）を外す
@@ -96,9 +101,16 @@
           rest = rest.slice(0, am.index).trim();
         }
         cur.name = cleanName(rest);
+        // 日付の行に金額まであって名前がない → 名前は1つ上の行
+        if (!cur.name && cur.amount != null && before) {
+          cur.name = cleanName(before);
+          const mk = before.match(/^\s*[(（]\s*([入出])/);
+          if (!cur.sure && mk) { cur.amount = mk[1] === '出' ? -Math.abs(cur.amount) : Math.abs(cur.amount); cur.sure = true; }
+        }
+        before = '';
         continue;
       }
-      if (!cur) continue;
+      if (!cur || cur.amount != null) { if (!text.match(AMT) || /[ァ-ヶ]{2}/.test(text)) before = text; if (!cur) continue; }
       const am = text.match(AMT);
       if (cur.amount == null && am && (/[,.]\d{3}/.test(am[2]) || am[3] || am[1])) {
         setAmt(cur, am, text);
