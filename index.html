@@ -241,6 +241,7 @@ dialog h3{margin:0 0 6px;font-size:19px}
     <div class="row" style="margin-top:8px"><button class="btn" id="bkOut">書き出す</button><label class="btn" for="bkIn" style="margin:0;color:var(--ink)">読み込む</label></div>
     <input type="file" id="bkIn" accept="application/json,.json" hidden>
     <p style="margin-top:16px"><button class="btn del" id="wipe">記録をすべて消す</button></p>
+    <p class="hint">アプリの版：2026-12-19</p>
   </section>
   <section>
     <h2>確定申告（やよいの青色申告 オンライン）</h2>
@@ -736,6 +737,21 @@ $('pend').addEventListener('change',e=>{
 $('pend').addEventListener('click',e=>{const b=e.target.closest('[data-dir]');if(!b)return;const p=pend[+b.closest('[data-i]').dataset.i];p.amt=+b.dataset.dir*Math.abs(p.amt);p.cat='';classify(p);renderPend()});
 // 記録済みで名前が読めていなかった明細（同じ日・同じ金額）に、今回読めた名前を入れる
 const noName=r=>P.key(r.name).length<2;
+// 名前なしの明細の片付け：同じ日に名前つきの同じ明細があれば重複、
+// 名前つきの金額の先頭の数字が抜けた金額（13,002→3,002 など）なら読み間違いとして消す
+function tidy(){
+  const gone=[],used=new Set();
+  const drop1=(big,small)=>{const b=String(big),a=String(small);return b.length===a.length+1&&+b.slice(1)===small};
+  for(const r of D.recs){
+    if(!noName(r)||r.auto||r.keep||r.src==='手入力'||r.catManual)continue;
+    const q=D.recs.find(q=>q!==r&&!used.has(q)&&!noName(q)&&q.date===r.date&&Math.sign(q.amt)===Math.sign(r.amt)&&(q.amt===r.amt||drop1(Math.abs(q.amt),Math.abs(r.amt))));
+    if(q){used.add(q);gone.push(r)}   // 名前つき1件につき、名前なしは1件だけ片付ける
+  }
+  if(gone.length)D.recs=D.recs.filter(r=>!gone.includes(r));
+  return gone;
+}
+function tidyToast(){const g=tidy();if(!g||!g.length)return;save();renderAll();
+  toast(`名前なしの重複・読み間違い ${g.length}件を片付けました`,()=>{g.forEach(r=>r.keep=true);D.recs.push(...g);save();renderAll()})}
 const holeOf=p=>p.name&&!noName(p)&&D.recs.find(r=>r.date===p.date&&r.amt===p.amt&&noName(r));
 $('commit').onclick=()=>{
   let filled=0;
@@ -748,7 +764,7 @@ $('commit').onclick=()=>{
     if(r.tid&&r.name){const t=D.tenants.find(x=>x.id===r.tid);if(t&&P.similar(r.name,t.kana)<0.8&&!(t.alias||[]).includes(r.name))(t.alias=t.alias||[]).push(r.name)}
     D.recs.push(r)}
   if(ok[0].acct&&!D.accts.includes(ok[0].acct))D.accts.push(ok[0].acct);
-  save();const n=ok.length;pend=[];renderPend();prog(null,'');cur=monthOf(ok[0]);renderAll();show('tHome');toast(`${n}件を記録しました`+(filled?`。記録済みの ${filled}件に名前を入れました`:''));
+  save();const n=ok.length;pend=[];renderPend();prog(null,'');cur=monthOf(ok[0]);renderAll();show('tHome');toast(`${n}件を記録しました`+(filled?`。記録済みの ${filled}件に名前を入れました`:''));setTimeout(tidyToast,3200);
 };
 $('discard').onclick=()=>{const old=pend;pend=[];renderPend();toast('取り消しました',()=>{pend=old;renderPend()})};
 $('shot').onchange=e=>{readShots(e.target.files);e.target.value=''};
@@ -984,7 +1000,7 @@ D.loans=D.loans||[];D.bals=D.bals||[];D.yy={...YY_DEF,...(D.yy||{})};
 rematchLoans();if(autoLoans())save();
 if(D.kw.int==null||D.kw.card==null){D.kw.int=D.kw.int??'利息、利子';D.kw.card=D.kw.card??'カード、ATM、CD';
   for(const r of D.recs)if(r.cat==='その他出金'||r.cat==='その他入金')classify(r);save()}
-renderAll();
+renderAll();tidyToast();
 
 /* ---------- 共有で届いたスクショ ---------- */
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
