@@ -96,7 +96,8 @@
         cur = { date, name: '', amount: null, sure: false };
         // 同じ行に金額があるレイアウト
         const am = rest.match(new RegExp(AMT.source + '(?!.*\\d{3})'));
-        if (am && /[,.]\d{3}|円/.test(am[0]) ) {
+        // 「2026/08/07 841」のように日付の後ろが数字だけなら、3桁以下でも金額（利息など）
+        if (am && (/[,.]\d{3}|円/.test(am[0]) || /^[+\-−－▲△]?\s*¥?\s*\d{1,9}\s*円?$/.test(rest))) {
           setAmt(cur, am, rest);
           rest = rest.slice(0, am.index).trim();
         }
