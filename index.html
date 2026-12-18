@@ -638,13 +638,16 @@ async function readShots(files){
   }
 }
 function isDup(p){
-  return D.recs.some(r=>r.date===p.date&&r.amt===p.amt&&(!p.acct||!r.acct||r.acct===p.acct||P.similar(r.name,p.name)>=0.8));
+  // 同じ日・同じ金額で、名前が似ている（どちらかの名前が空でも）なら記録済み。名前がはっきり違えば別の明細
+  return D.recs.some(r=>r.date===p.date&&r.amt===p.amt&&!(p.acct&&r.acct&&r.acct!==p.acct)&&(noName(r)||noName(p)||P.similar(r.name,p.name)>=0.8));
 }
 function addPend(rows,src){
   const acct=$('acct').value;
   for(const x of rows){
     const p=classify({id:uid(),date:x.date||today(),name:x.name,amt:x.amount,acct,cat:'',tid:'',m:'',src});
-    if(pend.some(q=>q.date===p.date&&q.amt===p.amt&&P.similar(q.name,p.name)>=0.8))continue;
+    // 重なったスクショで同じ明細が2回出た時は1つにする（名前が空のほうには名前を入れる）
+    const q=pend.find(q=>q.date===p.date&&q.amt===p.amt&&(noName(q)||noName(p)||P.similar(q.name,p.name)>=0.8));
+    if(q){if(noName(q)&&!noName(p)){q.name=p.name;q.cat='';q.tid='';classify(q)}continue}
     p.dup=isDup(p);p.ok=!p.dup;pend.push(p);
   }
   pend.sort((a,b)=>b.date.localeCompare(a.date));renderPend();
