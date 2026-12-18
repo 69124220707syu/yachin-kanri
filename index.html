@@ -241,7 +241,7 @@ dialog h3{margin:0 0 6px;font-size:19px}
     <div class="row" style="margin-top:8px"><button class="btn" id="bkOut">書き出す</button><label class="btn" for="bkIn" style="margin:0;color:var(--ink)">読み込む</label></div>
     <input type="file" id="bkIn" accept="application/json,.json" hidden>
     <p style="margin-top:16px"><button class="btn del" id="wipe">記録をすべて消す</button></p>
-    <p class="hint">アプリの版：2026-12-19b</p>
+    <p class="hint">アプリの版：2026-12-19c</p>
   </section>
   <section>
     <h2>確定申告（やよいの青色申告 オンライン）</h2>
@@ -684,6 +684,9 @@ async function readShots(files){
         }
       }
       const lines=(res.data.lines||[]).map(l=>({t:l.text,b:l.bbox,w:(l.words||[]).map(x=>({t:x.text,b:x.bbox}))}));
+      // このアプリ自身の画面のスクショは読まない（明細が二重になったり「元金・利息」が入金になるのを防ぐ）
+      const own=(res.data.text||'').replace(/\s+/g,'');
+      if(/この月の明細|手で1件追加|入居者の入金状況|家賃振込管理|その他入金|その他出金|カード出金|名前なし|元金[¥\\]?[\d,]+・?利息/.test(own)){$('progErr').textContent=`${i+1}枚目は、このアプリ（家賃振込管理）の画面なので読みませんでした。銀行アプリの画面のスクショを選んでください。`;continue}
       const rows=P.parseLines(lines,width);
       got+=rows.length;addPend(rows,'スクショ');
       if(!rows.length)$('progErr').textContent=`${i+1}枚目は明細が見つかりませんでした（読めた文字：${(res.data.text||'').replace(/\s+/g,' ').slice(0,60)}…）`;
@@ -747,11 +750,13 @@ function tidy(){
     const q=D.recs.find(q=>q!==r&&!used.has(q)&&!noName(q)&&q.date===r.date&&Math.sign(q.amt)===Math.sign(r.amt)&&(q.amt===r.amt||drop1(Math.abs(q.amt),Math.abs(r.amt))));
     if(q){used.add(q);gone.push(r)}   // 名前つき1件につき、名前なしは1件だけ片付ける
   }
+  // このアプリの画面を読み込んでできた明細（「元金 ¥7,089・利息 ¥5,913」など）
+  for(const r of D.recs)if(!r.keep&&r.src==='スクショ'&&/元金.*利息/.test(r.name)&&!gone.includes(r))gone.push(r);
   if(gone.length)D.recs=D.recs.filter(r=>!gone.includes(r));
   return gone;
 }
 function tidyToast(){const g=tidy();if(!g||!g.length)return;save();renderAll();
-  toast(`名前なしの重複・読み間違い ${g.length}件を片付けました`,()=>{g.forEach(r=>r.keep=true);D.recs.push(...g);save();renderAll()})}
+  toast(`重複・読み間違いの明細 ${g.length}件を片付けました`,()=>{g.forEach(r=>r.keep=true);D.recs.push(...g);save();renderAll()})}
 const holeOf=p=>p.name&&!noName(p)&&D.recs.find(r=>r.date===p.date&&r.amt===p.amt&&noName(r));
 $('commit').onclick=()=>{
   let filled=0;
