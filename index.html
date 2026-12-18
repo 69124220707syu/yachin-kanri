@@ -502,7 +502,7 @@ function editRec(id){
     w.querySelectorAll('.eL').forEach(c=>c.onchange=()=>{lTouched=true})};
   lp=loanPick;loanPick();$('eCat').addEventListener('change',loanPick);$('eAmt').addEventListener('input',()=>{if(!lTouched)loanPick()});
   $('eX').onclick=()=>dlg.close();
-  $('eSave').onclick=()=>{
+  $('eSave').onclick=()=>{if(r.auto)r.edited=true;
     const amt=+String($('eAmt').value).replace(/[^\d]/g,'')||P.jnum($('eAmt').value);
     if(!amt||!$('eDate').value){toast('日付と金額を入れてください');return}
     const old=JSON.stringify(r);
@@ -515,7 +515,7 @@ function editRec(id){
     save();dlg.close();renderAll();toast(isNew?'追加しました':'保存しました');
     void old;
   };
-  if(!isNew)$('eDel').onclick=()=>{const i=D.recs.indexOf(r);D.recs.splice(i,1);save();dlg.close();renderAll();toast('消しました',()=>{D.recs.splice(i,0,r);save();renderAll()})};
+  if(!isNew)$('eDel').onclick=()=>{const i=D.recs.indexOf(r);D.recs.splice(i,1);if(r.auto)(D.autoSkip=D.autoSkip||[]).push(r.id);save();dlg.close();renderAll();toast('消しました',()=>{D.recs.splice(i,0,r);save();renderAll()})};
   dlg.showModal();
 }
 $('addManual').onclick=()=>editRec(null);
@@ -690,6 +690,8 @@ async function readShots(files){
 }
 function isDup(p){
   // 同じ日・同じ金額で、名前が似ている（どちらかの名前が空でも）なら記録済み。名前がはっきり違えば別の明細
+  // 自動で入れたローン返済と同じ金額・近い日なら記録済み
+  if(D.recs.some(r=>r.auto&&r.amt===p.amt&&Math.abs(new Date(r.date)-new Date(p.date))<6*864e5))return true;
   return D.recs.some(r=>r.date===p.date&&r.amt===p.amt&&!(p.acct&&r.acct&&r.acct!==p.acct)&&(noName(r)||noName(p)||P.similar(r.name,p.name)>=0.8));
 }
 function addPend(rows,src){
@@ -828,6 +830,27 @@ $('acctList').onclick=e=>{const b=e.target.closest('[data-ad]');if(!b)return;con
 $('kwLoan').onchange=$('kwSave').onchange=$('kwInt').onchange=$('kwCard').onchange=()=>{D.kw={loan:$('kwLoan').value,save:$('kwSave').value,int:$('kwInt').value,card:$('kwCard').value};for(const r of D.recs)if(r.amt<0||r.cat==='その他入金'||r.cat==='利息')classify(r);save();renderAll()};
 $('mMode').onchange=()=>{D.mMode=$('mMode').value;save();renderAll()};
 /* ---------- ローン ---------- */
+// 自動記録のローン：返済が始まった月から、引き落とし日を過ぎた月の返済を明細に入れる
+function autoLoans(){
+  const td=today();let n=0;
+  for(const l of D.loans||[]){
+    const auto=D.recs.filter(r=>r.auto&&r.auto===l.id);
+    if(!l.auto){if(auto.length){D.recs=D.recs.filter(r=>r.auto!==l.id);n++}continue}
+    const from=(l.rows||[]).map(x=>x.from).filter(Boolean).sort()[0];if(!from)continue;
+    for(let i=L.mIdx(from);;i++){
+      const m=L.mStr(i),pd=L.payDate(l,m),ds=pd.getFullYear()+'-'+pad(pd.getMonth()+1)+'-'+pad(pd.getDate());
+      if(ds>td)break;
+      const sc=L.schedule(l,m);if(!sc)break;
+      const id='auto-'+l.id+'-'+m;if((D.autoSkip||[]).includes(id))continue;
+      const ex=D.recs.find(r=>r.id===id);
+      if(ex){if(!ex.edited&&(ex.amt!==-sc.pay||ex.date!==ds||ex.name!==l.name+' 返済')){Object.assign(ex,{amt:-sc.pay,date:ds,name:l.name+' 返済'});n++}continue}
+      // 通帳から同じ返済をもう取り込んでいれば入れない
+      if(D.recs.some(r=>r.cat==='返済'&&!r.auto&&r.amt===-sc.pay&&Math.abs(new Date(r.date)-pd)<6*864e5&&(r.loans||[]).includes(l.id)))continue;
+      D.recs.push({id,date:ds,name:l.name+' 返済',amt:-sc.pay,acct:l.acct||'',cat:'返済',tid:'',m:'',src:'自動',auto:l.id,loans:[l.id],loansManual:true});n++;
+    }
+  }
+  return n;
+}
 function rematchLoans(){for(const r of D.recs){if(r.cat==='その他出金'&&!r.catManual&&L.match(D.loans||[],r.amt,r.date).length)r.cat='返済';if(r.cat==='返済')matchLoan(r)}}
 function renderLoans(){
   const ls=D.loans||[];
@@ -845,6 +868,7 @@ function editLoan(id){
   <label for="lName">名前</label><input id="lName" value="${esc(l.name)}" placeholder="〇〇銀行 住宅ローン">
   <label for="lDay">引き落とし日</label><select id="lDay">${Array.from({length:31},(_,i)=>opt(String(i+1),(i+1)+'日',String(l.day))).join('')}</select>
   <label for="lEnd">最終返済月（予定表に書いてあれば）</label><input id="lEnd" type="month" value="${esc(l.end||'')}">
+  <label style="display:flex;gap:10px;align-items:flex-start;color:var(--ink);margin-top:14px"><input type="checkbox" id="lAuto" style="width:24px;height:24px;flex:none" ${l.auto?'checked':''}> 引き落とし日になったら、毎月の返済を自動で記録する（通帳を取り込まない口座から引き落とされるローン向け）</label>
   <label for="lCalc">利息の計算</label><select id="lCalc">${opt('','月割り（残高×年利÷12）',l.calc||'')}${opt('daily','日割り（残高×年利×日数÷365）楽天銀行など',l.calc||'')}</select>
   <p class="hint">返済予定表の「残高・利率・返済額」を入れます。金利が変わったら、変わった月から行を足してください（予定表の「新返済内容」の数字）。</p>
   <div id="lRows">${rowsHtml()}</div>
@@ -855,11 +879,11 @@ function editLoan(id){
   dlg.onclick=e=>{const d=e.target.closest('[data-rdel]');if(d){sync();l.rows.splice(+d.dataset.rdel,1);$('lRows').innerHTML=rowsHtml()}};
   $('lAddRow').onclick=()=>{sync();l.rows.push({from:'',bal:'',rate:'',pay:''});$('lRows').innerHTML=rowsHtml()};
   $('lX').onclick=()=>dlg.close();
-  $('lSave').onclick=()=>{sync();l.name=$('lName').value.trim();l.day=+$('lDay').value;l.calc=$('lCalc').value;l.end=$('lEnd').value;
+  $('lSave').onclick=()=>{sync();l.name=$('lName').value.trim();l.day=+$('lDay').value;l.calc=$('lCalc').value;l.end=$('lEnd').value;l.auto=$('lAuto').checked;
     l.rows=l.rows.filter(r=>r.from&&r.pay&&r.bal&&r.rate!=='');
     if(!l.name||!l.rows.length){toast('名前と、残高・利率・返済額を入れてください');return}
     D.loans=D.loans||[];const i=D.loans.findIndex(x=>x.id===l.id);if(i<0)D.loans.push(l);else D.loans[i]=l;
-    rematchLoans();save();dlg.close();renderAll();toast('保存しました');};
+    rematchLoans();const na=autoLoans();save();dlg.close();renderAll();toast(na&&l.auto?'保存しました。これまでの返済を明細に入れました':'保存しました');};
   if(!isNew)$('lDel').onclick=()=>{const i=D.loans.findIndex(x=>x.id===l.id),old=D.loans[i];D.loans.splice(i,1);rematchLoans();save();dlg.close();renderAll();toast('消しました',()=>{D.loans.splice(i,0,old);rematchLoans();save();renderAll()})};
   dlg.showModal();
 }
@@ -867,7 +891,7 @@ $('addLoan').onclick=()=>editLoan(null);
 $('loanIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const x=JSON.parse(await f.text());const ls=x.loans;if(!Array.isArray(ls)||!ls.every(l=>l.id&&l.name&&Array.isArray(l.rows)))throw 0;
     D.loans=D.loans||[];for(const l of ls){const i=D.loans.findIndex(y=>y.id===l.id);if(i<0)D.loans.push(l);else D.loans[i]=l}
-    rematchLoans();save();renderAll();const n=D.recs.filter(r=>r.cat==='返済'&&(r.loans||[]).length).length;
+    rematchLoans();autoLoans();save();renderAll();const n=D.recs.filter(r=>r.cat==='返済'&&(r.loans||[]).length).length;
     toast(`ローン ${ls.length}本を読み込みました`+(n?`。返済 ${n}件を元金と利息に分けました`:''));
   }catch{toast('このファイルは読み込めませんでした')}};
 
@@ -947,7 +971,7 @@ function show(t){for(const[b,p]of Object.entries(TABS)){$(b).setAttribute('aria-
 Object.keys(TABS).forEach(b=>$(b).onclick=()=>show(b));
 function renderAll(){renderSet();renderBal();renderHome();if($('pList').classList.contains('on'))renderList();if(pend.length)renderPend()}
 D.loans=D.loans||[];D.bals=D.bals||[];D.yy={...YY_DEF,...(D.yy||{})};
-rematchLoans();
+rematchLoans();if(autoLoans())save();
 if(D.kw.int==null||D.kw.card==null){D.kw.int=D.kw.int??'利息、利子';D.kw.card=D.kw.card??'カード、ATM、CD';
   for(const r of D.recs)if(r.cat==='その他出金'||r.cat==='その他入金')classify(r);save()}
 renderAll();
